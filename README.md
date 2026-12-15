@@ -113,3 +113,23 @@ The gaps that would move this furthest, in order:
    their gate keys differ and how they drive the sharp edges.
 4. **A serial capture from your own working lock.** Two wires plus a UART decode settles the `0x4E`
    answer domain, the `DL_LOCK` serial opcode, and what triggers `change enable key`.
+
+# References
+
+External references included documentation, guides, and sites that sell these Zigbee modules:
+
+- Zigbee2MQTT device discussion on "YMZB-100" Zigbee module for Yale Doorman locks made by Assa Abloy:
+  - https://github.com/Koenkk/zigbee2mqtt/discussions/23915
+- PR for YMZB-100 zigbee-herdsman converter to add initial support to Z2M:
+  - https://github.com/Koenkk/zigbee-herdsman-converters/pull/14157
+- PR to add ZHA Device Handler quirk for Yale YMZB-100 Doorman lock module for native Home Assistant:
+  - https://github.com/zigpy/zha-device-handlers/pull/6007
+- https://evasmart.no/produkter/trygghet/modul-yale-doorman-dorlasmodul
+  - https://hjelp.evasmart.no/hc/en-us/articles/6327009984657-V2N-Installation-Guide-Zigbee-Module
+- https://www.homely.no/produkter/kommunikasjonsmodul-yale-doorman/
+- https://www.larmify.se/products/yale-lasmodul-larmify
+  - https://www.larmify.se/pages/yale-doorman-l3-dorrlas
+- https://support.futurehome.no/hc/en-no/articles/360021021057-Yale-Doorman-Zigbee-Module
+  - https://support.futurehome.no/hc/sv-se/articles/360021021057-Modulen-Yale-Doorman-Zigbee
+- https://www.securitydoctorscr.com/en/products/modulo-zigbee-11350-ymf-ydf-marca-yale
+- https://www.yalehome.com/ae/en/products/smart-door-locks/accessories/zigbee-module
