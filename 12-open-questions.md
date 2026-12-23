@@ -6,7 +6,7 @@ Everything still unknown, ordered by what it would unblock, with the cheapest te
 
 | # | question | why it matters | test |
 |---|---|---|---|
-| G1 | is EVA's `K32` one value per vendor line, or per unit? | decides whether a single published key opens every EVA module | console `custom get_enable_key` on a second EVA module, or an EVA hub's `AuthResponse` |
+| G1 | what selects which `K32` a unit carries? Two units with the same manufacturer code `0x101D` use different keys (`49.0.101.80` → EVA, `48.0.101.80` → `TABLE32`) | decides whether one rule or both keys is the only option — the implementations answer every known key meanwhile | a third unit's version and console key, or an EVA hub's `AuthResponse` |
 | G2 | who first programs token `0x27`? | a fresh module may need a lock ceremony before any hub can talk to it | serial capture from a virgin module, or an SWD watchpoint on the token |
 | G3 | does the lock push a different key on a fresh commissioning, or always the same constant? | same as G2, from the lock side | serial capture across a lock reset |
 | G4 | would a 12-byte or otherwise malformed `0x25` be accepted? | the community definition documents 12 bytes; ours requires 17 | send 16- and 12-byte payloads to an open module and watch the log |
@@ -25,6 +25,7 @@ Everything still unknown, ordered by what it would unblock, with the cheapest te
 | A8 | what increments `REBOOT_CTR` (token `0x28`)? no writer in the app image | explains the five-battery-cycle path mechanically | bootloader image, or an SWD watchpoint across five cycles |
 | A9 | which serial opcode does `DL_LOCK`/`DL_UNLOCK` become? | a module emulator or a serial-only integration needs it | serial capture during a remote lock |
 | A10 | does a cold command after days of idle go through, or does the link need a warm-up frame first? | decides whether the idle death is universal or a rig artefact | leave a unit idle for a day, then send one command |
+| A11 | the lock ignores `0x25` once integrated: does anything short of a lock reset clear that state? | decides whether changing the integration code always needs the full reset ritual | send `0x25` with a new code after integration, then after a module reseat, then after a lock reset |
 
 ## Reports and tables
 
@@ -61,15 +62,14 @@ Not protocol unknowns — things the two PRs simply do not do yet. Each is a sma
 
 | gap | both | ZHA | z2m |
 |---|---|---|---|
-| `0x38` tag id is declared but never published, so enrolment needs the log | yes | logs `Unhandled 0xEACC command 0x38` | no converter for it |
-| the `0x30` level byte (which slot was used) is not exposed | yes | no slot field at all | only from `0x31`/`0x32`, i.e. the last enrolment, not the last use |
+| the `0x30` level byte (which slot was used) is not exposed | yes | no slot field at all | no — `action` only |
 | a freshly paired, gated unit cannot attach | — | quirk matches on manufacturer/model, which are behind the gate | solved: the fingerprint is the node descriptor |
 | the integration request does not survive a restart | — | in-memory, lost on HA restart | on disk in the device options |
 | a Datek-coded (`0x1337`) module is not picked up | yes | signature filter admits only `0x101D` | pre-gate fingerprint requires the ASSA ABLOY code |
-| gate diagnostics | — | none | `gate_state`, `challenge_age`, `integration_session` |
+| surface the upstream z2m rewrite dropped | — | still has `arm_hold_time`, `user_code_blocking`, `unknown_tag`, product data | dropped `arm_hold_time`, `user_code_blocking`, product data (`0x1B`), `clear_all`, the 30-odd diagnostics, and most alarm labels |
 
-The first two are the ones users notice: enrolling a tag and knowing which slot opened the door. Both
-are small additions to either implementation.
+`0x38` publication is no longer a gap: the ZHA quirk exposes `unknown_tag`, z2m publishes `unknown_tag`
+in its follow-up commit.
 
 ## Negative results worth not re-testing
 
@@ -84,3 +84,6 @@ are small additions to either implementation.
 | a battery percentage exists | false. `0x0021` is never answered |
 | a tag write that returns `Success` was accepted by the lock | false. Check the `0x31` error byte |
 | a denied `0x25` can be retried until it takes | false. Only a fresh session works |
+| the gate key follows the node-descriptor manufacturer code (`0x101D` → EVA) | false. Two `0x101D` units in the field use different keys (firmware `49.0.101.80` vs `48.0.101.80`); answer with every known key |
+| a wrong-key digest is penalised, delayed or counted | false. Firmware path logs `ERROR: non matching sha`, consumes the frame, keeps the challenge; no counter or timer is touched |
+| `0x25` changes a code that is already integrated | false. Once integrated the lock ignores it |

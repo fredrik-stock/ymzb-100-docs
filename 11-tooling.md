@@ -10,7 +10,7 @@ protocol needs to be able to do.
 |---|---|
 | a Zigbee coordinator | any. Verified on an EmberZNet ZBT-1 with both ZHA and zigbee2mqtt |
 | a YMZB-100 in a Doorman V2N | a second-hand one is fine if the lock was reset |
-| the gate key for your module's vendor line | see [03-gate.md](03-gate.md). Both known values are published |
+| the gate key(s) | see [03-gate.md](03-gate.md). Both known values are published; which one a unit carries is not readable from it |
 | something that speaks `0xEACC` | a quirk, a converter, or raw ZCL through the coordinator's API |
 
 Nothing else. The console bench below is a convenience, not a requirement.
@@ -37,6 +37,14 @@ Rules that save time:
 on batteries. Sharing ground, or paralleling a bench supply onto the lock-side rail, kills the module↔lock
 link within minutes. Use a battery pack for the UART, or disconnect it.
 
+## Running the firmware in Renode
+
+The module image (`doorman_flash.bin`) also runs under Renode on an EFR32MG13P memory map (512 KB flash,
+64 KB RAM). That is how the part was pinned down, and how the code paths that never touch a log were
+read: the exact gate compare and its failure path (no state change on a mismatching digest), the boot
+sequence, and which peripheral addresses are actually used. The console and on-air traffic remain the
+reference for anything they can show.
+
 ## What a harness has to do
 
 Writing your own is unremarkable; the protocol is small. Four primitives cover everything in these
@@ -60,9 +68,9 @@ sleepy end device reports nothing back.
 ## Capture recipes
 
 **Alarm matrix.** Every physical event produces a `0x30`. If your integration publishes the raw fields
-(the z2m converter publishes `doorman_alarm_type`, `doorman_alarm_level`, `doorman_error_code` and
-`doorman_status_bits`), HA's history API keeps every change with a timestamp, so nothing is missed
-while you are at the door:
+(an early z2m converter published `doorman_alarm_type`, `doorman_alarm_level`, `doorman_error_code` and
+`doorman_status_bits`; the upstream rewrite dropped them), HA's history API keeps every change with a
+timestamp, so nothing is missed while you are at the door:
 
 ```bash
 START=$(date -u -d '15 minutes ago' +%Y-%m-%dT%H:%M:%SZ)
@@ -156,7 +164,7 @@ run without hardware.
 | `zha-device-handlers` | `yale-ymzb100` | one quirk module under `zhaquirks/yale/` plus its tests | `pytest` |
 | `zigbee-herdsman-converters` | `yale_ymzb-100` | the YMZB-100 block in `src/devices/yale.ts` | `npm test` |
 
-The quirk's tests assert the `0xFE` ack bytes against a captured digest, check the key lookup by
-manufacturer code (`0x101D` / `0x1337` / `0x133D`), and decode captured module frames. The converter's
-suite loads every definition, so it validates the block's shape rather than its behaviour. Neither can
-prove anything about a real lock — that still needs the door.
+The quirk's tests assert the `0xFE` ack bytes against a captured digest, check that every challenge is
+answered with a digest per known key, and decode captured module frames. The converter's suite loads
+every definition, so it validates the block's shape rather than its behaviour. Neither can prove
+anything about a real lock — that still needs the door.

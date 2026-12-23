@@ -18,6 +18,9 @@ cluster 0x0019  frame control 0x01  cmd 0x01 (queryNextImageRequest)
 The running version is also readable from the console: `custom ota_info` → `fw version = 822109520` =
 `0x31006550`.
 
+A second unit in the field runs `48.0.101.80` (`0x30006550`) and asks with the same manufacturer code and
+image type (`0x101D` / `0x0002`) — so the mismatch described below applies to it too.
+
 ## The FutureHome image
 
 `doorman_33.0.101.80.ota`, the build FutureHome distributes:

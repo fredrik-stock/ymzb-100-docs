@@ -67,7 +67,10 @@ KeyID > 0 and a doorman_key is not previously generated
 
 Nothing recovers this from the Zigbee side, from a rejoin, or from re-powering. The **lock** has to
 forget the key id, which is what its reset procedure does. So: a used lock plus a used module is a known
-bad combination unless the lock is reset with the module fitted.
+bad combination unless the lock is reset with the module fitted. Field-confirmed the hard way: a lock
+reset done with the module *out* produced exactly this loop — gate open, `0x3B` arriving, `0x25` sent,
+nothing acknowledged, no error anywhere on the Zigbee side. Redoing the reset with the module fitted
+fixed it.
 
 **2. Mode and slot ownership.** Fitting a partner module switches the lock into **Integrated Mode**,
 where the app/integration owns code management. Previously entered codes and tags may be invalidated.
@@ -91,6 +94,11 @@ and the behaviour is the same.
 What matters for us: **a master PIN is not needed for the Zigbee path.** In Integrated Mode the panel
 does not program codes at all; codes come from the hub side. The master PIN is a lock-local admin
 credential for the panel's menu, and the integration does not use it.
+
+Field note on the prompt itself: one installer answered it with six arbitrary keypad digits and the
+integration announced itself; another attempt ended with the lock sitting in the prompt, unresponsive.
+Recovery was: module out, lock reset again, enter the master PIN on the keypad, then refit and repeat.
+So entering a real six-digit master PIN is the safest way through the prompt.
 
 ## "Lock not authorized", and the six-digit code
 
@@ -122,6 +130,8 @@ The lock only acks while the session it opened on its last power-on is **fresh**
 | a minute or more after | unacked, four timeouts, RF reset, activation lost |
 | after a module soft reboot | unacked — the lock does not re-initiate the link |
 | after a module reseat *if* your software re-sends on `0x3B` | acked automatically |
+| any time, when the lock was reset with the module out | unacked and silent — the module and lock serial keys do not match |
+| after integration already succeeded | ignored — the lock keeps the code it stored |
 
 That last row is the fix. An integration that caches the slot and code and re-sends the request on every
 session-established event makes a reseat self-activating. Both implementations here do.

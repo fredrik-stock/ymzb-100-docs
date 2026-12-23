@@ -14,7 +14,7 @@ The gate is not a Zigbee security feature. It sits above the stack, in the modul
 | anything except `0xEACC` | consumed, dropped |
 | `0xEACC` with a command id other than `0xFE` | consumed, dropped |
 | `0xEACC` `0xFE` with the right 32-byte digest | gate opens, the same frame is then dispatched normally |
-| `0xEACC` `0xFE` with a wrong digest | consumed, log line `ERROR: non matching sha`, challenge kept |
+| `0xEACC` `0xFE` with a wrong digest | consumed, log line `ERROR: non matching sha` plus a hexdump of the 32 bytes received, challenge kept. No counter, no delay, no state change |
 
 ZDO is **not** gated. Node descriptor and simple descriptor answer normally, which is why a coordinator
 can join and interview the device far enough to see `0x101D`, EP1 and the cluster list, and then gets
@@ -92,8 +92,21 @@ The two
 differ, which is the whole "EVA module only works with an EVA hub" story: it is a key lockout, not a
 firmware or region lockout.
 
-Open: whether every EVA module carries the same 32 bytes. One sample cannot prove that `[inferred]`.
-The hub side is certain: FutureHome's is identical on every FutureHome hub, because it is compiled in.
+**Which value a unit carries is not a property of the vendor line, and not of any field readable over
+the air.** Two units in the field, both reporting the same node-descriptor manufacturer code `0x101D`:
+
+| firmware (OTA `fileVersion`) | node-descriptor manufacturer code | key that opens it |
+|---|---|---|
+| `49.0.101.80` (our unit) | `0x101D` | EVA value |
+| `48.0.101.80` (a field report) | `0x101D` | `TABLE32` |
+
+The wrong key has a clear symptom: the gate stays closed and challenges keep arriving about every 60 s
+forever. With the right key there is one challenge per power event and then silence.
+
+Open: what actually selects the value (firmware build, region, provisioning), and whether a given
+build is consistent about it. Two units cannot settle that `[open]`. Both known values are platform
+constants, not per-unit secrets, and the implementations below answer with every known key rather than
+betting on a correlation.
 
 ### Who can write `K32`
 
@@ -108,14 +121,16 @@ That last row is the important one. **A wrong `K32` cannot be fixed over the air
 Zigbee command that could make the lock re-key the module is `0x25`, and `0x25` is behind the gate.
 The chicken and egg is deliberate.
 
-### Which key your implementation picks
+### Which key your implementation uses
 
-| stack | how the key is chosen |
+Neither published implementation guesses the key from the device any more; both answer **every** known
+key with one digest per key, which is safe because a mismatching digest has no side effect (see the
+table above: consumed, logged, challenge kept).
+
+| stack | how |
 |---|---|
-| ZHA quirk (the PR) | from the node descriptor: `0x101D` → EVA's value, `0x1337` / `0x133D` → `TABLE32`, anything else → EVA's value. No user setting, no file. |
-| z2m converter (the PR) | device option `enable_key`: `eva` (default), `futurehome`, or 64 hex characters |
-
-A wrong key is not silently masked in either one; it just produces silence at the gate.
+| ZHA quirk (the PR) | answers every challenge with a digest for EVA's value and one for `TABLE32`. No setting, no file. |
+| z2m converter (the PR) | answers with every known key when the `enable_key` option is unset; set the option to `eva`, `futurehome` or 64 hex characters to pin it to one |
 
 One wrinkle in the ZHA quirk worth knowing: its signature filter only admits a unit whose
 manufacturer code is `0x101D` or absent, so a Datek-coded (`0x1337`) module is excluded even though its
@@ -159,3 +174,5 @@ Two implementation notes from ours:
   is zero and the command id is at payload offset 2.
 * Never log `K32`, the digest, or the digest input. `K32` is a platform constant, not a per-unit
   secret, but logs travel.
+* Answering with every known key costs one extra frame per challenge, and the module logs one
+  `ERROR: non matching sha` line plus a digest hexdump for the key that did not match. Nothing else.

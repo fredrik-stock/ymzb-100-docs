@@ -126,7 +126,8 @@ was `17 44 33 4f` — one nibble off — and the slot written from the phone rea
 is the reader; trust it, use the phone only as a cross-check.
 
 The vendor hub cannot use this: its dispatcher has no `0x38` arm, so a FutureHome install logs the frame
-as unhandled. Our implementations declare it.
+as unhandled. Our implementations declare it and publish the id: the ZHA quirk as the `unknown_tag`
+diagnostic sensor, the z2m converter as the `unknown_tag` property.
 
 ## `0x4E` — the arm/disarm handshake
 

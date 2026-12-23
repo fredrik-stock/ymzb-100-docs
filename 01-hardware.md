@@ -14,7 +14,7 @@ cycling the lock's top battery.
 | OEM | Datek AS, part of Onics together with Develco Products |
 | PCB | `DATEK AS` / `DP-AARFM2-EL-REV8`, silkscreen date `20191202` |
 | label number | `706678113000` |
-| radio | bare Silicon Labs EFR32MG Series 1 on a Datek shielded daughterboard (`Radio`/`Datek`/`2017`) |
+| radio | bare Silicon Labs **EFR32MG13P** (Series 1) on a Datek shielded daughterboard (`Radio`/`Datek`/`2017`) |
 | reference crystal | 38.4 MHz, discrete |
 | Zigbee stack | EmberZNet 6.5.5 GA, build 432 |
 | device type | sleepy end device |
@@ -25,10 +25,11 @@ Two negative results worth keeping:
 * The **model identifier is a compile-time string** in the module firmware, the same on every unit of
   that build, whatever brand sold it. There is no partner or brand field on the module. Brand lives in
   the cloud app and the sales channel, not in the device.
-* The **exact EFR32MG part number is unknown and does not matter** above the silicon. The discrete
-  38.4 MHz crystal rules out MG24 (39 MHz) and rules out a Silicon Labs module part (those integrate
-  the crystal). Everything in these docs works the same on any EFR32MG1x. The part only matters for
-  SWD flashing.
+* The **part number is EFR32MG13P** (512 KB flash, 64 KB RAM), established by running the firmware
+  image in Renode and seeing which flash, RAM and peripheral addresses it actually touches. The
+  discrete 38.4 MHz crystal already ruled out MG24 (39 MHz) and an integrated Silicon Labs module
+  part (those carry their own crystal), leaving an MG1x. The part matters for SWD flashing and for
+  emulating it (the peripheral map follows the MG13, not a generic MG1x).
 
 ## The install code QR
 

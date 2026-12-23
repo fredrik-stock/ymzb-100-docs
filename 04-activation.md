@@ -81,6 +81,10 @@ Four things worth spelling out:
   code when `0x3B` arrives. The first request opens the lock's integration session; the second commits
   the code. Skipping it leaves a session with no committed code `[inferred]` — the ordering is verified,
   the commit semantics are not.
+* **Once integrated, the lock ignores `0x25`.** Observed in the field: changing the code afterwards (and
+  re-sending `0x25`) leaves the old code working and the new one refused. Changing a live integration
+  code means redoing the lock reset with the new code set first. Re-sends on `0x3B` are therefore
+  harmless but only do anything before integration takes.
 
 ## Session freshness
 
@@ -100,9 +104,25 @@ Measured sequence that fails: reseat, then act a minute later. The frame goes ou
 answers nothing, four ack timeouts follow, and the module resets its RF interface (`0x2A`), which clears
 `SERIAL_ACTIVATED` again.
 
+Two install-side things that look like this failure but are not timing:
+
+* **The module was not fitted while the lock was reset.** Resetting the lock with the module out leaves
+the module and lock serial keys mismatched (see [10-user-guide.md](10-user-guide.md#why-the-lock-has-to-be-reset-before-a-module-is-fitted)):
+the gate opens, `0x3B` arrives, `0x25` goes out and nothing acknowledges it — no serial-layer error
+reaches the hub. The lock has to be reset again with the module fitted.
+* **The module still holds another network's key.** Clear the module first (five battery cycles) so it
+rejoins and pairs fresh, then reset the lock with the module fitted.
+
 A subtlety that explains a lot of confusing logs: the module sometimes reboots **right after** the lock
 reports session established. The useful window is the instant that line appears, not "the session".
 Bursts fired from a script polling once a second arrive after the reset.
+
+**Do not queue reads ahead of the `0xFE` answer on announce.** A read sent while the gate is still
+closed (a state read on every device announce, say) occupies the per-device request queue until it times
+out (~10 s, twice observed), and the challenge answer goes out behind it — past the fresh-session window.
+Both PR implementations avoid this: the z2m converter bypasses the queue for its gate/activation sends
+and skips the reconnect state read until the gate is known open; the ZHA quirk only reads after a frame
+from the module has arrived, i.e. after the gate opened.
 
 ## The onboard reaction
 
@@ -163,6 +183,7 @@ the app**. Our versions have no such trap, because the command is always availab
 | symptom | where it stops | cause |
 |---|---|---|
 | `0x25` sent, nothing at all | step "validating" | gate closed (the module dropped it before the serial link) |
+| `0x25` sent, no ack, no product data, gate open | step "validating" | module/lock serial key mismatch: lock reset with the module out, or module from another lock |
 | `0x25` sent, four ack timeouts, RF reset | step "validating" | lock session not fresh, or wrong code, or link already dead |
 | activation ack arrives, `0x3B` never seen | announcement | Zigbee gate closed |
 | activated 1, no product data | product data | lock rejected the code, or the request needs the second send |

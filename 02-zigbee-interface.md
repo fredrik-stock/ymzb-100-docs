@@ -154,5 +154,6 @@ Nothing here needs a specific coordinator. Verified with an EmberZNet-based ZBT-
 (bellows) and zigbee2mqtt (`ember` adapter). Two notes for z2m users:
 
 * `0xEACC` must be added as a device-local cluster by the converter; there is no global definition.
-* A fingerprint on the IEEE address is often needed, because the module answers no Basic read while
-  gated and z2m matches on model ID.
+* A model-ID match cannot work on a freshly paired, gated unit (model ID is a Basic read). The
+  converter's fingerprint is the node descriptor instead — manufacturer code, end device, one endpoint
+  with the door-lock device id — which the stack reads before the gate matters.

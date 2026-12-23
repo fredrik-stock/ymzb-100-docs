@@ -23,7 +23,7 @@ configuration parameters, the lock's product data, alarm events, and the door st
 with no vendor hub.
 
 Not working: firmware update (no image for this build), reading back a stored code, the temporary-code
-slot, tag-id publication in the published implementations, and a handful of protocol corners listed in
+slot, and a handful of protocol corners listed in
 [12-open-questions.md](12-open-questions.md).
 
 ## Where the code is
@@ -39,12 +39,12 @@ They differ in ways that matter to the user:
 
 | | ZHA quirk (PR) | z2m converter (PR) |
 |---|---|---|
-| gate key | from the node-descriptor manufacturer code, no setting | device option `enable_key`, default `eva` |
+| gate key | answers every challenge with a digest for each known key; no setting | same, unless the `enable_key` option pins one |
 | integration request | recorded from the `0x25` service call, in memory | device options `integration_slot` / `integration_code`, on disk |
 | attaches to a freshly paired, gated unit | no — matched on manufacturer and model, which are Basic reads | yes — fingerprinted on the node descriptor |
-| `0x38` tag id (enrolment) | not surfaced | not surfaced |
-| slot clearing from a UI | raw `zha.issue_zigbee_cluster_command` calls | `pin_code` / `rfid_code` composites |
-| gate diagnostics | none | `gate_state`, `challenge_age`, `integration_session` |
+| `0x38` tag id (enrolment) | `unknown_tag` diagnostic sensor | `unknown_tag` property |
+| slot provisioning | raw `zha.issue_zigbee_cluster_command` calls | `pin_code` / `rfid_code` composites |
+| gate diagnostics | none | none |
 
 ## Confidence markers
 
@@ -84,8 +84,10 @@ Three things gate everything, in this order. Skip one and you will see silence a
 is broken.
 
 1. **The gate.** The module consumes every inbound Zigbee frame until a peer answers its 16-byte
-   challenge with `SHA256(challenge ‖ BE16(module_nwk) ‖ K32)`. `K32` is a 32-byte firmware constant
-   per vendor line. Gated means deaf, not mute: it still transmits. See [03-gate.md](03-gate.md).
+   challenge with `SHA256(challenge ‖ BE16(module_nwk) ‖ K32)`. `K32` is a 32-byte firmware constant;
+   two values are known, and which one a unit carries is not readable over the air (two units with the
+   same manufacturer code `0x101D` use different ones depending on firmware build). Gated means deaf,
+   not mute: it still transmits. See [03-gate.md](03-gate.md).
 2. **The activation.** `0xEACC` command `0x25` makes the lock accept the module and the code in the
    payload becomes a real user PIN. The lock only acks it while its serial session is fresh, and it
    opens that session only on a power event. See [04-activation.md](04-activation.md).
@@ -107,8 +109,11 @@ The gaps that would move this furthest, in order:
 1. **The lock's service/integration manual.** Its tables 7 (error codes, p 41) and 8 (alarm types,
    p 45) are the only authoritative source for two enumerations the module formats but never
    interprets. Ask a Yale/Datek dealer, Verisure, or the EVA/Onics support channel.
-2. **A second EVA-provisioned module.** One console read of `custom get_enable_key` would tell us
-   whether `K32` is one value per vendor line or per unit.
+2. **Confirm what selects the gate key.** Two units with the same manufacturer code `0x101D` carry
+   different keys (`49.0.101.80` → EVA, `48.0.101.80` → `TABLE32`); whether the firmware build, region or
+   provisioning decides it is unknown. A third unit's `custom get_enable_key` or OTA version settles
+   whether the split is by build, and a second console read of an EVA module whether EVA's value is a
+   single constant.
 3. **An EVA or Homely hub build.** FutureHome's is analysed here. The other two would show whether
    their gate keys differ and how they drive the sharp edges.
 4. **A serial capture from your own working lock.** Two wires plus a UART decode settles the `0x4E`

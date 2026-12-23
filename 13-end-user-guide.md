@@ -30,32 +30,37 @@ Read this first:
 ## Part 1 — Know the gate key situation
 
 The module will not answer a single read until you hash its challenge with the right 32-byte constant.
-That constant depends on which vendor line the module came from.
+Two values are known, and which one your unit carries **cannot be read from it**: two units in the field
+with the same node-descriptor manufacturer code (`0x101D`) use different keys, one on firmware
+`49.0.101.80` (EVA value) and one on `48.0.101.80` (`TABLE32`). What selects the value — build, region,
+provisioning — is `[open]`.
 
-| your module came from | key |
+| key | exposed as |
 |---|---|
-| EVA / Onics / a Norwegian EVA reseller | **EVA value** |
-| FutureHome | **`TABLE32`**, exposed as the preset `futurehome` |
+| EVA value | `eva` |
+| FutureHome `TABLE32` | `futurehome` |
 
 Both values are published in [03-gate.md](03-gate.md#k32--what-it-is-and-where-it-lives). They are
 platform constants, not per-unit secrets.
 
-**You may not have to choose.** The implementations pick a key themselves:
+**You do not have to choose.** Both implementations answer every challenge with a digest for each known
+key. That is safe: a digest that does not match is consumed by the module, logged as
+`ERROR: non matching sha` and otherwise ignored, and the challenge stays open for the next one.
 
 | stack | how |
 |---|---|
-| ZHA quirk (the PR) | reads it from the node descriptor: manufacturer code `0x101D` → EVA, `0x1337` / `0x133D` → `TABLE32`. No setting to make |
-| z2m converter (the PR) | device option `enable_key`: `eva` (default), `futurehome`, or 64 hex characters |
+| ZHA quirk (the PR) | answers with both keys; no setting |
+| z2m converter (the PR) | answers with both keys when `enable_key` is unset; the option (`eva`, `futurehome`, or 64 hex characters) pins the key if you want |
 
-If you do have to choose and do not know the vendor line: start with EVA. A wrong key looks exactly
-like a closed gate — no Basic reads, ever — so try the other value before concluding anything else.
+If you do pin a key and pick wrong, the symptom is a gate that never opens: challenges keep arriving
+about every 60 s forever. With the right key there is one challenge per power event and then silence.
 
 *Why there is no handshake for it: the key is not discoverable over the air and nothing negotiates it.
 A wrong key is silence, and no Zigbee command can repair it.*
 
 One case still needs thought: a **Datek-coded (`0x1337`) module** is not matched by either PR
-fingerprint/filter, even though both know its key. Such a unit needs its gate opened once by something
-else (a vendor hub or the console) before either stack will attach to it.
+fingerprint/filter, even though both answer with its key. Such a unit needs its gate opened once by
+something else (a vendor hub or the console) before either stack will attach to it.
 
 ## Part 2 — Reset the lock, if it has ever had a module before
 
@@ -81,7 +86,14 @@ Notes:
 * **The door must be open** for this reset. *Why: the vendor requires it so the bolt is not driven
   against a closed frame. It applies to the lock reset only, not to pairing.*
 * The two vendors disagree on step 7: EVA says set a master PIN, FutureHome says ignore the prompt
-  and continue. Either works for the Zigbee path — see [10-user-guide.md](10-user-guide.md).
+  and continue. Either works for the Zigbee path — see [10-user-guide.md](10-user-guide.md). One field
+  attempt answered the prompt with arbitrary six digits and the integration still announced itself; a
+  failed attempt left the lock stuck in the prompt, and recovery was to redo the reset (module out, lock
+  reset, master PIN on the keypad) and repeat the procedure. Entering a real six-digit master PIN is the
+  reliable way through.
+* **Do this reset with the module fitted** (step 5/6, module seated before power-up). Resetting with the
+  module out leaves the module and lock serial keys mismatched, and then nothing on the Zigbee side says
+  so: the gate opens, `0x3B` arrives, `0x25` is sent and simply never acknowledged.
 * Previously registered codes and tags may be invalidated, because the integration now owns code
   management.
 * Write down the codes and tags you care about before you start.
@@ -143,8 +155,8 @@ a release, installing it means nothing more than updating Home Assistant.
    your Home Assistant release: it targets `zha-device-handlers` `dev`, and the builder API it uses may
    be newer than the one your release ships.
 
-2. There is no key file to write. The quirk reads the module's manufacturer code from the node
-   descriptor and picks EVA's key or `TABLE32` accordingly.
+2. There is no key file and no setting to make: the quirk answers every challenge with a digest for
+   each known key.
 
 3. **Bootstrap the gate once.** This is a real limitation, not a step you did wrong: the quirk is
    matched on manufacturer and model, which are Basic reads, which the gate blocks. So a module that has
@@ -201,15 +213,15 @@ is merged, updating z2m is enough.
    ```yaml
    devices:
      '0x680ae2fffe6bacd8':
-       enable_key: eva           # 'futurehome', or 64 hex characters
-       integration_slot: 1       # 0..19; the code becomes a real user PIN here
+       integration_slot: 1        # 0..19; the code becomes a real user PIN here
        integration_code: '123456' # 5 or 6 digits
+       # enable_key: futurehome   # optional; unset answers both known keys
    ```
 
-   `enable_key` can be left out for an EVA unit; `eva` is the default. `integration_slot` and
-   `integration_code` are what `commission` sends, so they are what makes a reseat self-activate.
-   `modern_code_clear` is the only other option: it clears a slot with `0x07`/`0x18` instead of the
-   legacy one-byte delete, which is the only clear this lock firmware accepts by default.
+   `integration_slot` and `integration_code` are the integration request itself: editing them re-sends
+   it, and it is re-sent after every challenge answer and every `0x3B` session report, so a reseat
+   self-activates. `enable_key` (`eva`, `futurehome`, or 64 hex characters) only narrows the gate answer
+   to one key; leave it out and every known key is answered.
 
 4. Restart z2m. Delete `<z2m data>/external_converters/node_modules` first if it exists — the stale
    symlink makes the second start silently skip an external converter.
@@ -218,8 +230,8 @@ is merged, updating z2m is enough.
    complete identity. *Why: the first interview ran while the gate was closed, so model ID and Basic
    attributes are missing.*
 
-6. Send the commissioning request — Part 5. Then reseat the module once: the converter re-sends the
-   request from the device options on every session event, so a reseat self-commissions.
+6. Watch for the integration to announce itself (Part 5): the request goes out once the gate opens and
+   again on every session event. Reseat the module once if it does not.
 
 ## Part 5 — Commission the lock (the "lock not authorized" step)
 
@@ -252,15 +264,11 @@ code; it stays in the cluster object, not in a file.
 
 ### Zigbee2MQTT
 
-The request comes from the device options set in Part 4, so there is no payload to send:
-
-```bash
-mosquitto_pub -t zigbee2mqtt/0x680ae2fffe6bacd8/set -m '{"commission": true}'
-```
-
-`commission` answers a cached challenge first if one is still valid, sends `0x25`, and is safe to
-repeat. Because the slot and code live in `configuration.yaml`, a z2m restart does **not** lose them,
-and a module reseat still self-commissions.
+The request comes from the device options set in Part 4 (`integration_slot`, `integration_code`); there
+is no payload to send and nothing to trigger. z2m sends `0x25` after every challenge answer and every
+`0x3B`, and again when the options change, so editing the options is the send button. Because the slot
+and code live in `configuration.yaml`, a z2m restart does not lose them and a module reseat still
+self-commissions.
 
 ### Both
 
@@ -279,18 +287,25 @@ rather than once.*
 **The code you put in the payload is now a real user PIN in that slot and will open the door.** Pick the
 slot deliberately. Slot 1 is the conventional choice; it is what the vendor hub does.
 
+Once integrated the lock **ignores further `0x25`**: what is sent later does not change the stored code.
+Changing the integration code therefore means redoing the lock reset (Part 2) with the new code set
+first.
+
 ## Part 6 — Set the parameters
 
 All four writes take effect on the lock and are not acknowledged, so read them back to confirm.
 
-| parameter | entity / option | recommended |
-|---|---|---|
-| `0x12` `part_alarm_enabled` | "Part alarm enabled" / `part_alarm_enabled` | **`off`** |
-| `0x01` `silent_mode` | `silent_mode` | your taste: quiet / low / high |
-| `0x05` `language` | `language` | EN / DA / NO / SV |
-| `0x10` `arm_hold_time` | `arm_hold_time` | wire units are 100 ms; `30` = 3 s |
-| `0x02` `auto_relock` | `auto_relock` | on = `0xff`, not `1` |
-| `0x11` `alarm_mode` | `alarm_mode` | **will not work on a V2N.** Read and write are both refused |
+| parameter | ZHA entity | z2m property | recommended |
+|---|---|---|---|
+| `0x12` `part_alarm_enabled` | "Part alarm enabled" | `part_alarm` | **`off`** |
+| `0x01` `silent_mode` | `silent_mode` | `volume` | your taste: quiet / low / high |
+| `0x05` `language` | `language` | `language` | EN / DA / NO / SV |
+| `0x10` `arm_hold_time` | `arm_hold_time` | not exposed — `setParameter` through `zclcommand` | wire units are 100 ms; `30` = 3 s |
+| `0x02` `auto_relock` | `auto_relock` | `auto_relock` | on = `0xff`, not `1` (z2m's entity shows ON/OFF) |
+| `0x11` `alarm_mode` | `alarm_mode` | `alarm_mode` | **will not work on a V2N.** Read and write are both refused |
+
+z2m's parameter entities are enums with names instead of numbers: `volume: silent|low|high`,
+`language: english|danish|norwegian|swedish`, `alarm_mode: off|home|away`, `part_alarm: ON|OFF`.
 
 *Why `0x12` matters: with it on, every code or tag unlock makes the lock run its part-alarm exchange,
 wait about nine seconds for an answer no standalone lock can get, and announce "disarming failed, alarm
@@ -357,8 +372,9 @@ mosquitto_pub -t zigbee2mqtt/0x680ae2fffe6bacd8/set \
   -m '{"rfid_code": {"user": 12, "rfid_code": "1744304f"}}'
 ```
 
-Clearing defaults to the legacy one-byte delete, which is the right path for this lock firmware. Set
-`modern_code_clear` if you want `0x07`/`0x18` instead.
+Clearing uses the legacy one-byte delete (`0xEACC` `0x01`), the right path for this lock firmware; an
+empty `pin_code` or `rfid_code` clears the slot. Slot ranges are enforced: PIN slots 0–9, tag slots
+10–19.
 
 ### Slots
 
@@ -375,20 +391,12 @@ Clearing defaults to the legacy one-byte delete, which is the right path for thi
 3. Write that id to a free tag slot with `0x16`.
 4. Tap again. The door opens and the action reads `tag_unlock` with the slot number.
 
-**Neither published implementation surfaces that id yet.** Both declare the command, neither publishes
-it: the ZHA quirk logs `Unhandled 0xEACC command 0x38` and the z2m converter has no converter for it. To
-enrol a tag you have to read the frame from the log once, with debug logging on:
-
-```bash
-# ZHA: the payload is in the frame log; the four id bytes follow the leading 0xff
-ssh root@homeassistant 'ha core logs' | grep -i '0x38\|unknown' | tail
-```
+Both implementations surface that id: the ZHA quirk as the `unknown_tag` diagnostic sensor, z2m as the
+`unknown_tag` property. Copy it into the `0x16` write above. If it stays empty the frame did not decode:
+capture it from the log instead (ZHA: `ssh root@homeassistant 'ha core logs' | grep -i '0x38\|unknown'`).
 
 *Why: the module and the hub cannot read a tag. The lock is the only reader, and `0x38` is it telling you
 what it saw. A phone's NFC reading of the same tag was one nibble off in our test.*
-
-The obvious first improvement to either implementation is to publish that id as a diagnostic entity, so
-enrolling a second tag stops needing a log dive.
 
 ### What will not work
 
@@ -408,13 +416,12 @@ enrolling a second tag stops needing a log dive.
 | a code entered at the keypad | door opens immediately, no voice line (needs `0x12 = 0`) |
 | the action sensor after that | `keypad_unlock` |
 | the tag | `tag_unlock` |
-| lock versions (ZHA entities, z2m diagnostics) | firmware `2.1`, model `V2x`, hardware `0.1`, API `2.0` |
-| battery | a **low-battery** bit and nothing else. There is no percentage and, in the published versions, no voltage entity |
-| z2m only: `gate_state`, `challenge_age`, `integration_session` | `ack_sent`, a small age, `established` |
+| lock versions | firmware `2.1`, model `V2x`, hardware `0.1`, API `2.0`. ZHA exposes them as entities; z2m's rewrite declares no `0x1B` response, so there they are only visible in the frame log |
+| battery | a **low-battery** bit and nothing else. There is no percentage |
+| the lock entity | flips with the alarm, not on a poll. ZHA writes the alarm-implied lock/door state into the DoorLock cache and only reconciles with a debounced read |
 
 Which slot *opened the door* is only partly visible. The `0x30` level byte carries it, and neither PR
-uses that byte: z2m publishes `doorman_last_user_slot`, but only from the `0x31`/`0x32` enrolment
-reports, so it names the last slot written, not the last one used. ZHA exposes no slot field at all.
+publishes it: z2m publishes `action` and `state` from the alarm table, ZHA exposes no slot field at all.
 Reading the level byte out of the frame log is the workaround.
 
 *Why there is no battery percentage: the module never answers that attribute. The only battery signals
@@ -431,9 +438,14 @@ The exception is ZHA after a Home Assistant restart: the quirk keeps the request
 sequence runs but the last step has nothing to re-send. Send the `0x25` service call once more. z2m
 keeps the request in `configuration.yaml`, so its reseats stay automatic.
 
-**After a lock reset.** Codes and tags may be gone. Fit the module, power the lock, reseat the module
-once, and re-commission. The serial pairing re-establishes itself: the reset lock asks with key id 0, so
-the module generates a fresh key and stores it. Re-check `0x12 = 0` afterwards.
+**After a lock reset.** Codes and tags may be gone. Fit the module, power the lock, complete the master
+PIN prompt, let the module join, and re-commission (`0x25`, Part 5). The serial pairing re-establishes
+itself: the reset lock asks with key id 0, so the module generates a fresh key and stores it. Re-check
+`0x12 = 0` afterwards. **The reset must be done with the module fitted** — without it the module and
+lock serial keys stay mismatched and `0x25` is silently ignored.
+
+The integration code is fixed by the first successful integration: the lock ignores `0x25` afterwards,
+so changing the code means another lock reset with the new code set first.
 
 **If the lock stops responding.** Reseat the module. *Why: any frame the lock does not answer kills the
 serial link until the next power event. The link is not self-healing.*
@@ -450,17 +462,19 @@ battery-powered lock kills the module↔lock link within minutes.
 
 | symptom | cause | fix |
 |---|---|---|
-| Device pairs, every read times out, no model ID | gate closed | wrong key, or the ack is not being sent. In z2m check `gate_state`; in ZHA check the module's manufacturer code against the key table |
+| Device pairs, every read times out, no model ID | gate closed | wrong key, or the ack is not being sent. Both PR implementations answer with every known key unless `enable_key` pins one; if the gate still never opens the module carries another key |
 | Only `0xFE` challenges and `0x30` reports on air, forever | normal gated behaviour | not a fault; open the gate |
 | `0xEACC` frames are "unknown cluster" in your stack | the module never declares it | add the cluster locally, or use the quirk/converter |
 | Reads work, commands do nothing, parameters silent | `SERIAL_ACTIVATED` is 0 | send `0x25` on a fresh session; ideally re-send on every `0x3B` |
 | `0x25` sent, four timeouts, then nothing at all | lock session stale, or wrong code | reseat the module, send within seconds |
+| `0x25` sent, no ack, no product data, gate open | lock reset with the module out, or module from another lock | redo the lock reset with the module fitted |
+| Changing the integration code has no effect | the lock ignores `0x25` once integrated | redo the lock reset with the new code set first |
 | Activation worked, then stopped after minutes | an unacked frame reset the link | reseat the module |
 | Codes work at HA but the door is slow and talks | `0x12 = 1` | write `0x12 = 0` |
 | `alarm_mode` entity is always empty | `0x11` is unavailable on the V2N | ignore it |
 | Battery entity says `unknown` | no percentage attribute exists | watch the low-battery bit and the `0xA7` event |
 | Firmware update entity shows no version | the module is the OTA client, not a server | nothing; OTA cannot be done on this unit anyway |
-| Lock entity state lags behind the physical lock | the module never reports attributes 0/3 | your integration must read them after each alarm |
+| Lock entity state lags behind the physical lock | the module never reports attributes 0/3 | read them after each alarm (both PRs write the alarm-implied state into the DoorLock cache; a read only reconciles) |
 | A tag write returned Success but the tag does not open the door | the lock refused the record | check the `0x31` error byte |
 | Action flips to `door_comm_error` every minute | that is the module↔lock heartbeat, not a door event | suppress `0xB1`/`0xB3`/`0xB4` from the action field |
 | A slot you wrote vanished | the record never landed, or something cleared the table | you cannot read back; test at the keypad |
