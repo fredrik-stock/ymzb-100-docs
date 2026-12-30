@@ -106,6 +106,44 @@ An upgrade is therefore blocked on vendor material, not on protocol work. If you
 its `(manufacturerCode, imageType, fileVersion)` in the 56-byte header before anything else, and verify
 that the `fileVersion` is greater than the unit's running version.
 
+## If we build our own image — acceptance criteria
+
+The vendor image fails on fields we control. A custom image is accepted when these hold:
+
+| # | requirement | whose | notes |
+|---|---|---|---|
+| 1 | gate open for the whole exchange | us | `0x0019` is behind the gate like everything else; the module sends its own `queryNextImageRequest` ~1 s after the gate opens |
+| 2 | ZCL OTA header: `manufacturerCode 0x101D`, `imageType 0x0002`, `fileVersion` **greater** than the running version | us | bump the major byte: `0x32006550` = 50.0.101.80. `<=` current is a downgrade and rejected by the client |
+| 3 | field control `0x0000` | us | no security-credential field, no min/max hardware-version constraints — same as the vendor image, so the client checks neither |
+| 4 | payload = 6-byte prefix (`u16 0`, `u32 len`) + GBL tag chain | us | header tag `0x03A617EB` (len 8, spec version `0x03000000`, **type word 0 = not encrypted, not signed**), application tag `0xF40A0AF4`, `0xFD0303FD` program records (`0x0`: 0xAC-byte app-info block, `0x200`: application), end tag `0xFC0404FC` with CRC32 (zlib) over magic..end-tag header. `work/extract.py` walks and rebuilds the chain; `commander gbl create` emits the same |
+| 5 | no signature required by the bootloader | **not ours** | the vendor's own GBL is unsigned and unencrypted: header type word `0x00000000`, no `0xF70A0AF7` signature tag, no encryption tags. The 33.x app has no ECDSA/signature code either — it streams the image through `ota-storage-eeprom` / `bootloader-interface-app.c` and leaves the check to the bootloader. Their fleet accepts unsigned images, so that build line has secure boot off. Whether our 49.x bootloader agrees is `[open]` — no bootloader dump exists; one SWD read or a first attempt settles it |
+| 6 | one version value everywhere | us | see below |
+
+**The version is in the image, four times.** In the 33.x image the u32 app version `0x21006550` sits at
+`0x58` (bootloader app-info block at the start of the app slot) and in three OTA-client constants of the
+app (`0x25b00`, `0x2ae60`, `0x2c55c`), plus the GBL application tag and the ZCL header `fileVersion`.
+Set all of them to the same value above the running one, or the module keeps reporting the old version
+after flashing (and keeps being offered an update). The value the client quotes in its query is one of
+these.
+
+**What an OTA cannot touch.** The program records write `0x000000..0x0000AC` and `0x000200..0x032C3C`
+only. The token area (`K32` `0x27`, `DOORMAN_KEY` `0x26`, `REBOOT_CTR` `0x28`) lies outside, so the gate
+key, the module↔lock serial key and the boot counter survive any OTA. A custom app that wants a working
+install to keep working has to keep that NV layout, and the app slot has room for about the vendor's
+203 KB — a bigger image does not fit. The bootloader is not updatable this way (no `0xF50909F5` tag).
+
+**Cheapest end-to-end proof before trusting custom code:** re-wrap the 33.x GBL — patch the four
+version constants and the GBL application tag to e.g. `0x32006550`, emit a new 56-byte ZCL header with
+`0x101D` / `0x0002` / `0x32006550`, recompute the CRC32, and serve it. If the client accepts and the
+bootloader installs it, the whole path is proven on the one image whose behaviour we have emulated; the
+app itself is older code, so that is a stepping stone, not a destination.
+
+**Serving:** the module is the client and polls on its own. Anything that answers
+`queryNextImageResponse` and `imageBlockRequest` works — the harness's `0x0019` ops (`cmdRsp` in
+`probe/doorman_probe.mjs`), a local zigbee-ota index, or ZHA's OTA provider (which already answers the
+query, today with `NO_IMAGE_AVAILABLE`). `imageNotify` is not needed and is dropped while gated. Expect
+a slow transfer: sleepy end device, poll-driven.
+
 ## Integration caveat
 
 Neither ZHA nor z2m will show an installed firmware version for this device from Basic attributes. ZHA's

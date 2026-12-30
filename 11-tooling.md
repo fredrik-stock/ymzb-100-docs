@@ -17,8 +17,9 @@ Nothing else. The console bench below is a convenience, not a requirement.
 
 ## The console bench
 
-Wire `POGO1` (3.3 V) and `POGO5` (GND) to a **battery-powered** UART at 115200 8N1, `POGO3` to the
-UART's RX and `POGO2` to its TX. One reader, one writer:
+Wire `POGO1` (3.3 V) and `POGO5` (GND) to a **battery-powered** UART at 115200 8N1, `POGO2`
+(QFN48 pin 1, PF0/module TX) to the UART's RX and `POGO3` (pin 2, PF1/module RX) to its TX. One
+reader, one writer:
 
 ```bash
 cat /dev/ttyAMA0 > /tmp/module.log &
@@ -36,6 +37,15 @@ Rules that save time:
 **Never attach a mains-powered UART while testing the lock link.** A UART Pi is earthed; the lock floats
 on batteries. Sharing ground, or paralleling a bench supply onto the lock-side rail, kills the module↔lock
 link within minutes. Use a battery pack for the UART, or disconnect it.
+
+## SWD on the Pi
+
+The same `POGO2`/`POGO3` pads are `SWCLK`/`SWDIO`; `POGO4` is the active-low `RESETn`. A Pi 2B can
+drive SWD with OpenOCD's `bcm2835gpio` adapter (POGO2→GPIO24/physical pin 18, POGO3→GPIO23/pin 16,
+POGO4→GPIO8/pin 24, POGO5→GND/pin 6). The running firmware configures `PF0` as UART TX and holds the
+debug port off; hold reset low, start OpenOCD, and release reset after ~60 ms to catch the core
+before UART initialization. The actual flash/NV contents are not reproduced here; treat dumps as
+device secrets.
 
 ## Running the firmware in Renode
 

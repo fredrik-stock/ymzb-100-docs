@@ -14,7 +14,8 @@ cycling the lock's top battery.
 | OEM | Datek AS, part of Onics together with Develco Products |
 | PCB | `DATEK AS` / `DP-AARFM2-EL-REV8`, silkscreen date `20191202` |
 | label number | `706678113000` |
-| radio | bare Silicon Labs **EFR32MG13P** (Series 1) on a Datek shielded daughterboard (`Radio`/`Datek`/`2017`) |
+| radio | bare Silicon Labs **EFR32MG13P732** on a Datek shielded daughterboard (`Radio`/`Datek`/`2017`); marking `EFR32MG13P732HG 1932C01079` |
+| SoC package | EFR32MG13P732F512GM48: QFN48 7×7 (12 pins/side), 512 KB flash, 64 KB RAM, 31 GPIO, 2.4 GHz only |
 | reference crystal | 38.4 MHz, discrete |
 | Zigbee stack | EmberZNet 6.5.5 GA, build 432 |
 | device type | sleepy end device |
@@ -25,11 +26,12 @@ Two negative results worth keeping:
 * The **model identifier is a compile-time string** in the module firmware, the same on every unit of
   that build, whatever brand sold it. There is no partner or brand field on the module. Brand lives in
   the cloud app and the sales channel, not in the device.
-* The **part number is EFR32MG13P** (512 KB flash, 64 KB RAM), established by running the firmware
-  image in Renode and seeing which flash, RAM and peripheral addresses it actually touches. The
-  discrete 38.4 MHz crystal already ruled out MG24 (39 MHz) and an integrated Silicon Labs module
-  part (those carry their own crystal), leaving an MG1x. The part matters for SWD flashing and for
-  emulating it (the peripheral map follows the MG13, not a generic MG1x).
+* The **part number is EFR32MG13P732F512GM48**, confirmed from the package marking after removing
+  the sticker: `EFR32MG13P732HG 1932C01079`. The earlier `P733` guess was wrong — `732` is the
+  2.4 GHz-only transceiver (no sub-GHz radio), `H` = 512 KB flash, `G` = −40…85 °C, QFN48. The
+  firmware-used perimeter pins are unchanged; the 732 uses pins 19–21 for PD10–PD12 where the 733
+  has sub-GHz RF. The part matters for SWD flashing and for emulating it (the peripheral map
+  follows the MG13, not a generic MG1x).
 
 ## The install code QR
 
@@ -47,20 +49,41 @@ key `ZigBeeAlliance09`, its Link Key Table is empty, and there is no per-device 
 bound to a hub at the security layer. The only vendor binding is the `K32` gate
 ([03-gate.md](03-gate.md)).
 
-## The pogo pads
+## Lock header and test pads
 
-Eight spring-loaded contacts, 4×2. Six are the lock lines (all series 1 kΩ, all ESD-clamped).
+The lock interface is a 2×4 dual-row pin header at 2.0 mm pitch; the pins are rectangular, roughly 0.5 × 0.25 mm and about 5 mm long. Six are the lock lines (all series 1 kΩ, all ESD-clamped). The five rear test pads `POGO1`–`POGO5` are separate bare pads at 2.54 mm pitch.
+
+Header pins numbered from top-left in board position, rows left-to-right:
+
+```
+1 2 3 4
+5 6 7 8
+```
+
+| pin | net | series R | SoC pin (QFN48) | role |
+|---:|---|---|---|---|
+| 1 | `+3.3V` | — | via `HGW3` to module rail | lock-side supply input; no direct continuity to the SoC |
+| 2 | lock UART RX / wake | `R2` | PC11 (48) | lock serial receive / doorman-rx wake |
+| 3 | spare | `R3` | PB14 (35) | not configured by vendor firmware |
+| 4 | `WAKE_UP` in | `R4` | PB15 (36) | falling-edge wake input |
+| 5 | lock UART TX | `R5` | PC8 (45) | lock serial transmit (19200 8N1) |
+| 6 | spare | `R6` | PA4 (29) | not configured by vendor firmware |
+| 7 | `ENABLE` out | `R7` | PF2 (3) | board-control output, high at boot |
+| 8 | `GND` | — | exposed pad / VSS | common ground |
+
+`PA0` (QFN48 pin 25) drives the LED chain via `R1`/`D1` and is not a lock-header signal.
 
 | pad | net | what it is |
 |---|---|---|
-| `POGO1` | `N$1` | **the module's 3.3 V supply rail.** Not a signal. |
-| `POGO2` | `N$4` | module RX (console) |
-| `POGO3` | `N$5` | module TX (console) |
-| `POGO4` | `N$6` | **external reset, active high** |
-| `POGO5` | — | ground |
+| `POGO1` | `N$1` / `VREGVDD` | **the module's 3.3 V supply rail**, directly connected to SoC `VREGVDD` (pin 39) and the `HGW3` output. Not a signal. Has a branch via `R1` to the onboard LED `D1`. |
+| `POGO2` | PF0 (QFN48 pin 1) | module TX for the console UART (pad is labelled from the external side as RX); also **SWCLK** |
+| `POGO3` | PF1 (QFN48 pin 2) | module RX for the console UART (labelled from the external side as TX); also **SWDIO** |
+| `POGO4` | `N$6` / `RESETn` | **external reset, active-low**, wired directly to QFN48 pin 12. No continuity to any lock-header pin. |
+| `POGO5` | — | ground / VSS |
 
 Console is **115200 8N1**, no flow control, prompt `doorman>`. Fed from `POGO1` + `POGO5`, the module
-runs standalone on the bench.
+runs standalone on the bench. When the module is seated, lock header pin 1 feeds the module rail
+through `HGW3`; supplying header pin 1 + pin 8 keeps the lock-side ESD clamp rail live.
 
 Warnings, both measured:
 
@@ -70,10 +93,24 @@ Warnings, both measured:
   and module float on batteries. Sharing ground, or paralleling a bench supply onto the lock-side rail,
   reliably kills the module↔lock link within minutes. With nothing attached, the same unit has stayed
   responsive past five hours. Use a battery-powered UART, or don't attach one.
+* Don't probe `POGO4` with a multimeter while the module is running; the probe tip can briefly short
+  `RESETn` to a neighbouring pad and reset the module. An earlier "active high" note came from exactly
+  that kind of accidental short during probing.
+
+### Power path and protection
+
+`HGW3` is a 3-terminal inline supply device: GND, lock-header pin 1 input, and module rail (`POGO1` /
+`VREGVDD`) output. It is a regulator or load switch; the exact part is not identified (the marking is
+only `HGW3`). Diode-mode readings across the two non-ground pins were asymmetric (~0.48 V one way,
+~1.6 V the other), which is consistent with a pass element/P-channel switch but not conclusive.
+
+`U3` and `U4` are 4-channel ESD/transient-clamp arrays, top-marked `12A` with a rotated `F`, common GND
+on pins 2 and 5. `U3` clamps lock-header pins 5, 6 and 7 plus the +3.3 V rail (pin 1); `U4` clamps
+header pins 2, 3 and 4 (its fourth channel is spare/unused).
 
 ## Reset lines
 
-`POGO4` is a clean external reset. The boot banner reports it:
+`POGO4` is a clean external reset (active-low `RESETn`). The boot banner reports it:
 
 ```
 Reset info: 0x03 (EXT)
@@ -89,7 +126,7 @@ What it clears and what survives:
 | `print-rx-msgs`, `stay_awake` | `REBOOT_CTR` (token `0x28`) |
 | `SERIAL_ACTIVATED` | the network key and TC link key |
 
-A `POGO4` pulse is **not** the same as the vendor's five-battery-cycle pairing trigger, and it does not
+A low pulse on `POGO4` is **not** the same as the vendor's five-battery-cycle pairing trigger, and it does not
 count toward that path. It is the right trigger for repeatable bench work.
 
 ## The console
@@ -129,6 +166,23 @@ drops commands and answers `No such command` when it resets its state. Sleep 2�
 That is poly `0x1021`, init `0xFFFF`, no reflection, xorout `0`. The serial link's CRC function is at
 `0x264F6` in the firmware and its polynomial was never read out by hand; the console oracle plus
 captured frames are what identify it as the same CRC `[inferred]`.
+
+## SWD and debug access
+
+The debug interface shares `PF0` and `PF1` with the console UART:
+
+| signal | SoC pin | QFN48 | pad |
+|---|---|---:|---|
+| SWCLK | PF0 | 1 | `POGO2` |
+| SWDIO | PF1 | 2 | `POGO3` |
+| RESETn | pin 12 | 12 | `POGO4` |
+| GND | VSS | 0 | `POGO5` |
+
+The debug interface is not locked on this unit; flash and user-data were readable over SWD from a
+Raspberry Pi using bit-banged `bcm2835gpio` (3.3 V logic, common ground). The running firmware reclaims
+`PF0` as the console UART TX clock line, and OpenOCD cannot power up the debug port while reset is
+held low — so the reliable sequence is: hold `POGO4`/`RESETn` low, start OpenOCD, release reset after
+~60 ms. Console and SWD cannot be used simultaneously on these pins.
 
 ## Firmware build and version
 
