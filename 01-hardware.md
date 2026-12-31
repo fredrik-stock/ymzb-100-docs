@@ -126,8 +126,13 @@ What it clears and what survives:
 | `print-rx-msgs`, `stay_awake` | `REBOOT_CTR` (token `0x28`) |
 | `SERIAL_ACTIVATED` | the network key and TC link key |
 
-A low pulse on `POGO4` is **not** the same as the vendor's five-battery-cycle pairing trigger, and it does not
-count toward that path. It is the right trigger for repeatable bench work.
+A single reset preserves those tokens. Crossing the `REBOOT_CTR >= 5` factory-reset threshold also
+leaves the Zigbee network and flushes token `0x26` (`doorman_key`); `K32` survives.
+
+A low pulse on `POGO4` is **not** the same as the vendor's five-battery-cycle procedure, but repeated
+external reset pulses count toward the same `REBOOT_CTR >= 5` factory-reset threshold. About five
+resets leave the Zigbee network and put the module into network search; avoid rapid repeated resets
+during bench work.
 
 ## The console
 
@@ -143,7 +148,7 @@ drops commands and answers `No such command` when it resets its state. Sleep 2�
 | `custom set_enable_key <64 hex>` | writes token `0x27` |
 | `custom set_enabled 0\|1` | writes `GATE_ENABLED` for this boot — **no key needed** |
 | `custom ota_info` | prints gate state and the running firmware version |
-| `custom get_key` / `set_key` / `random_key` | token `0x26` (`doorman_key`) |
+| `custom get_key` / `set_key` / `random_key` | token `0x26` (`doorman_key`); `set_key` takes `{XX XX …}` (16 space-separated hex bytes in braces) |
 | `custom dump_vars` | `enabled`, `activated`, `waiting_for_ack`, queue tail, sleep state |
 | `custom netstat`, `info` | network state, parent, nwk |
 | `custom dump_queue` | frames waiting for the lock |
